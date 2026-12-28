@@ -1,195 +1,156 @@
-# Python, SQL, and SOLID Fundamentals - AMAS
+# Django Review Notes: Settings, Models and the ORM
 
-## Abstract
-This paper explains common Python, SQL, and software design questions discussed in the first AMA session. Each topic is introduced in simple terms with a small example.
 
-## 1. Getting Values from a Dictionary in Python
-A dictionary stores data as key-value pairs. Use the key inside square brackets or the `get()` method to access a value.
+## 1. The settings file
 
-```python
-student = {"name": "Amaresh", "age": 21}
+Everything about how a project is configured lives in `settings.py`: which apps are installed, which database to use, where templates are, and how security behaves.
 
-print(student["name"])       # Amaresh
-print(student.get("age"))    # 21
-```
+### Secret key
 
-`get()` is safer when a key may not exist because it returns `None` by default instead of raising a `KeyError`.
-
-## 2. Creating a Table in SQL
-The `CREATE TABLE` command creates a new table in a database. Columns are defined with their data types.
-
-```sql
-CREATE TABLE students (
-    id INT,
-    name VARCHAR(50),
-    age INT
-);
-```
-
-This creates a table named `students` with three columns.
-
-## 3. Difference Between `/` and `//` in Python
-The `/` operator performs normal division and returns a floating-point result. The `//` operator performs floor division, rounding the result down to the nearest whole number (or lower integer).
+`SECRET_KEY` is a long random string that Django uses to sign data, such as password reset links and session data. A signature lets Django tell whether something was tampered with. Anyone who has the key can forge those signatures, so it shouldn't be committed to Git. Reading it from an environment variable is the usual approach:
 
 ```python
-print(7 / 2)   # 3.5
-print(7 // 2)  # 3
-print(-7 // 2) # -4
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 ```
 
-## 4. The O in SOLID: Open/Closed Principle
-The Open/Closed Principle says that software entities should be open for extension but closed for modification. We should be able to add new behaviour without repeatedly changing tested existing code.
+### Default apps
 
-For example, a payment system can support new payment methods by adding new classes that follow a common interface, rather than adding more conditions to one large payment function.
+A new project starts with six: `admin`, `auth`, `contenttypes`, `sessions`, `messages` and `staticfiles`, all under `django.contrib`. Between them you get an admin panel, user login, sessions, flash messages and static file handling without writing any of it yourself.
 
-## 5. Two Forms of Recursion in SQL
-Recursion in SQL is commonly implemented using a recursive Common Table Expression (CTE). Its query has an **anchor member**, which starts the result, and a **recursive member**, which refers to the CTE to produce more rows.
+There are more that aren't switched on by default, such as `humanize`, `sitemaps`, `sites` and `postgres`. Your own apps and third-party packages go in the same `INSTALLED_APPS` list.
 
-Recursion can be described as:
-- **Direct recursion:** the recursive query refers to itself directly.
-- **Indirect recursion:** recursion happens through another query or CTE that eventually refers back to the original one.
+### Middleware
 
-A recursive CTE can be used to generate a sequence:
+Middleware is code that sits between the web server and your view. Every request passes through it on the way in, and every response on the way out. The order in the list matters. For example, authentication needs the session, so `SessionMiddleware` has to come first.
 
-```sql
-WITH RECURSIVE numbers(n) AS (
-    SELECT 1
-    UNION ALL
-    SELECT n + 1
-    FROM numbers
-    WHERE n < 5
-)
-SELECT * FROM numbers;
-```
+Some middleware is built in, some comes from third-party packages, and you can write your own. The defaults are:
 
-The result is 1, 2, 3, 4, 5. The exact terminology for recursion types can vary by SQL context; recursive CTEs are the common SQL feature used for this purpose.
+- `SecurityMiddleware` handles HTTPS redirects and several security headers.
+- `SessionMiddleware` enables sessions.
+- `CommonMiddleware` does small jobs like adding a missing trailing slash.
+- `CsrfViewMiddleware` blocks forged form submissions.
+- `AuthenticationMiddleware` puts `request.user` on each request.
+- `MessageMiddleware` supports one-time messages.
+- `XFrameOptionsMiddleware` stops other sites from framing yours.
 
-## 6. Extracting the Year from a Timestamp
-In PostgreSQL, use `EXTRACT()` to get the year part from a timestamp.
+### Security issues
 
-```sql
-SELECT EXTRACT(YEAR FROM TIMESTAMP '2026-11-18 10:30:00');
-```
+**CSRF (Cross-Site Request Forgery).** Say you're logged in to your bank and then open a malicious page. That page submits a form to the bank, and your browser helpfully sends your cookies with it. Django prevents this by requiring a secret token that the attacker's page can't read. In practice, you add `{% csrf_token %}` inside your POST forms.
 
-The result is `2026`.
+**XSS (Cross-Site Scripting).** Here an attacker gets their JavaScript to run in someone else's browser, often by posting it as a comment. Django templates escape output by default, which covers most cases. The risk comes back when you use `|safe` or `mark_safe()` on user input, or leave HTML attributes unquoted.
 
-## 7. Getting Two Timestamps
-Yes. You can select two timestamp values, such as the current timestamp and a fixed timestamp, or two timestamp columns from a table.
+**Clickjacking.** Your site is loaded in an invisible frame on another page, so users click your buttons without knowing it. The `X-Frame-Options` header, which Django sets to `DENY`, tells the browser not to allow this.
 
-```sql
-SELECT
-    CURRENT_TIMESTAMP AS time_now,
-    TIMESTAMP '2026-11-18 09:00:00' AS start_time;
-```
+**SQL injection.** User input ends up being run as part of a query. The ORM passes values as parameters, so normal queries are safe. If you write raw SQL, pass parameters too and never build the string yourself.
 
-## 8. Finding the Difference Between Two Timestamps
-In PostgreSQL, subtracting one timestamp from another returns an interval. The `AGE()` function also calculates a calendar-style difference.
+**Other things to check.** Use HTTPS with secure cookies and HSTS, set `ALLOWED_HOSTS`, validate uploaded files, and turn `DEBUG` off in production. Running `python manage.py check --deploy` catches many mistakes. Django 6.0 also added built-in Content Security Policy support, an extra layer against XSS.
 
-```sql
-SELECT
-    TIMESTAMP '2026-11-18 12:00:00'
-    - TIMESTAMP '2026-11-18 10:30:00' AS difference;
-```
+### WSGI
 
-The result is an interval of 1 hour and 30 minutes.
+WSGI (Web Server Gateway Interface) is the agreed way for a Python web app to talk to a web server. Because both sides follow it, you can run Django under Gunicorn, uWSGI or another server without changing your code. The entry point is in `wsgi.py`. ASGI is the newer, asynchronous version.
 
-## 9. Purpose of UNION in SQL
-`UNION` combines the results of two `SELECT` queries and removes duplicate rows. Both queries must return the same number of columns with compatible data types.
+## 2. The models file
 
-```sql
-SELECT city FROM customers
-UNION
-SELECT city FROM suppliers;
-```
-
-Use `UNION ALL` when you want to keep duplicates.
-
-## 10. The split() Method in Python
-The `split()` method divides a string into a list of smaller strings. By default, it splits at whitespace.
+A model is a Python class that describes a database table. Its attributes become columns.
 
 ```python
-sentence = "Python is easy"
-words = sentence.split()
+class Author(models.Model):
+    name = models.CharField(max_length=100)
 
-print(words)  # ['Python', 'is', 'easy']
+class Book(models.Model):
+    title = models.CharField(max_length=200)
+    price = models.DecimalField(max_digits=8, decimal_places=2)
+    author = models.ForeignKey(Author, on_delete=models.CASCADE,
+                               related_name="books")
 ```
 
-You can also provide a separator, such as a comma: `"red,blue".split(",")`.
+### on_delete=CASCADE
 
-## 11. Dependency Inversion Principle
-The Dependency Inversion Principle says that high-level modules should not depend directly on low-level modules. Both should depend on abstractions.
+This answers the question "what happens to the books if the author is deleted?" With `CASCADE`, they're deleted as well. If that's too destructive, `PROTECT` blocks the deletion, and `SET_NULL` keeps the books but empties the author field (which then needs `null=True`).
 
-For example, an order service should depend on a payment interface, not directly on one specific payment provider. This makes it easier to replace or add payment methods.
+### Fields and validators
 
-## 12. Decorators in Python
-A decorator is a function that adds behaviour to another function without changing its original code.
+Fields decide what kind of data a column holds. The common ones are `CharField`, `TextField`, `IntegerField`, `DecimalField`, `BooleanField`, `DateTimeField`, `EmailField` and `FileField`. Relationships use `ForeignKey`, `ManyToManyField` and `OneToOneField`.
+
+Two options are easy to mix up: `null` is about the database, while `blank` is about form validation.
+
+Validators are functions that reject bad values by raising `ValidationError`. Django ships with ones like `MinValueValidator` and `RegexValidator`, and writing your own takes a few lines. One catch: `save()` doesn't run them. They run through `ModelForm` validation or `full_clean()`.
+
+### Module vs. class
+
+A module is a file. A class is a template for objects defined in code. `models.py` is a module, and `Book` is a class inside it. You import a module, but you create instances of a class.
+
+## 3. The Django ORM
+
+The ORM lets you work with the database using Python instead of SQL.
+
+### Queries in the shell
+
+Open it with `python manage.py shell`, then import your models (`app` stands for your app's name).
 
 ```python
-def announce(func):
-    def wrapper():
-        print("Starting")
-        func()
-        print("Finished")
-    return wrapper
+from app.models import Author, Book
 
-@announce
-def greet():
-    print("Hello")
+a = Author.objects.create(name="Asha")
+Book.objects.create(title="Django", price=500, author=a)
 
-greet()
+Book.objects.all()
+Book.objects.filter(price__lt=600)
+Book.objects.get(title="Django")          # fails unless exactly one match
+Book.objects.filter(author=a).update(price=450)
+Book.objects.filter(title="Django").delete()
 ```
 
-The decorator runs messages before and after `greet()`.
+QuerySets are lazy, meaning nothing hits the database until you actually use the results.
 
-## 13. Alias in SQL
-An alias is a temporary name given to a table or column in a query. The `AS` keyword is commonly used.
-
-```sql
-SELECT name AS student_name
-FROM students;
-```
-
-Here, `student_name` is the output column's alias.
-
-## 14. INNER JOIN Without an ON Condition
-An `INNER JOIN` normally uses an `ON` condition to match related rows. If no matching condition is supplied, SQL generally requires an explicit `CROSS JOIN` or produces a syntax error, depending on the database and query form.
-
-A `CROSS JOIN` returns every possible combination of rows from both tables. For example, 3 rows joined with 4 rows produce 12 combinations.
-
-```sql
-SELECT *
-FROM students
-CROSS JOIN courses;
-```
-
-## 15. Use of range() in Python
-The `range()` function generates a sequence of integers, commonly used in `for` loops. The stop value is excluded.
+### Seeing the SQL
 
 ```python
-for number in range(1, 4):
-    print(number)
+print(Book.objects.filter(price__lt=600).query)
 ```
 
-Output: `1`, `2`, `3`.
+This is handy for debugging, though the printed SQL may not run as is because values aren't always quoted. For calls like `count()` or `update()`, look at `django.db.connection.queries` with `DEBUG` on.
 
-## 16. Which Data Type Does Not Allow Duplicates?
-In Python, a `set` stores unique elements, so duplicate values are removed automatically.
+### Aggregations and annotations
+
+An aggregation boils many rows down to one summary, such as the total price of all books:
 
 ```python
-numbers = {1, 2, 2, 3}
-print(numbers)  # {1, 2, 3}
+Book.objects.aggregate(total=Sum("price"))
 ```
 
-A set is unordered and does not support indexing.
+An annotation attaches a calculated value to each row, such as the number of books per author:
 
-## 17. Advantage of Using an Index in SQL
-An index helps the database find rows faster, especially when searching or joining using indexed columns. It works somewhat like the index at the back of a book.
-
-```sql
-CREATE INDEX idx_students_name
-ON students(name);
+```python
+Author.objects.annotate(book_count=Count("books"))
 ```
 
-Indexes can speed up reads, but they use storage and can make inserts, updates, and deletes slower because the index must also be maintained.
+`Sum` and `Count` are imported from `django.db.models`.
 
+### Migrations
 
+A migration file records a change to the database structure or data. Editing `models.py` doesn't change the database on its own. `makemigrations` writes down what changed, and `migrate` applies it. Since the files are kept in Git, everyone on the team gets the same schema, and most changes can be rolled back.
+
+### SQL transactions
+
+A transaction groups several statements so they're treated as one job. You finish with `COMMIT` to keep the changes or `ROLLBACK` to discard them. They're described by four properties, known as ACID: atomicity, consistency, isolation and durability.
+
+### Atomic transactions
+
+"Atomic" means all or nothing. Think of a money transfer: taking money from one account without adding it to the other would be a disaster. By default Django commits each query straight away, so related queries should be wrapped in `atomic()`:
+
+```python
+# Account is an example model with a balance field
+with transaction.atomic():
+    Account.objects.filter(pk=1).update(balance=F("balance") - 100)
+    Account.objects.filter(pk=2).update(balance=F("balance") + 100)
+```
+
+If an error escapes the block, both updates are undone. A real transfer would also check the balance and that both accounts exist. `transaction` comes from `django.db`, and `F` from `django.db.models`.
+
+## References
+
+- [Django security](https://docs.djangoproject.com/en/4.0/topics/security/)
+- [Model fields](https://docs.djangoproject.com/en/4.0/ref/models/fields/)
+- [Validators](https://docs.djangoproject.com/en/4.0/ref/validators/)
+- [WSGI](https://en.wikipedia.org/wiki/Web_Server_Gateway_Interface)
